@@ -10,6 +10,11 @@ import { Menu, ask, confirmDlg, pickFile, timeAgo, toast, type MenuItem } from '
 import { SyncBadge } from './Settings';
 import { pdfToPages, noteToPdf, safeFileName, shareOrDownload, downloadBlob } from '../pdf/pdf';
 
+/** Note title from a PDF file name, without the date stamp other note apps add on export ("Bert_202612022343_25705.pdf" → "Bert"). */
+function pdfTitle(name: string) {
+  return name.replace(/\.pdf$/i, '').replace(/_\d{8,14}(_\d+)?$/, '').trim() || 'Imported PDF';
+}
+
 
 type Filter = { kind: 'all' } | { kind: 'fav' } | { kind: 'trash' } | { kind: 'nb'; id: string };
 const filter = signal<Filter>({ kind: 'all' });
@@ -69,17 +74,24 @@ export function Library(p: { onOpen: (id: string) => void; onSettings: () => voi
     p.onOpen(n.id);
   };
 
+  /** Import one or more PDFs, each as its own note. */
   const importPdf = async () => {
-    const [file] = await pickFile('application/pdf');
-    if (!file) return;
-    toast('Importing PDF…');
-    try {
-      const pages = await pdfToPages(file);
-      const n = await store.createNote(currentNb, pages, file.name.replace(/\.pdf$/i, ''));
-      p.onOpen(n.id);
-    } catch (e) {
-      toast('Could not import PDF: ' + (e as Error).message);
+    const files = await pickFile('application/pdf', true);
+    if (!files.length) return;
+    let last: string | null = null, done = 0;
+    for (const file of files) {
+      toast(files.length > 1 ? `Importing ${done + 1} of ${files.length}…` : 'Importing PDF…');
+      try {
+        const pages = await pdfToPages(file);
+        const n = await store.createNote(currentNb, pages, pdfTitle(file.name));
+        last = n.id;
+        done++;
+      } catch (e) {
+        toast(`Could not import ${file.name}: ${(e as Error).message}`);
+      }
     }
+    if (files.length === 1 && last) p.onOpen(last);
+    else if (done) toast(`Imported ${done} PDF${done > 1 ? 's' : ''} as notes`);
   };
 
   const newNotebook = async () => {

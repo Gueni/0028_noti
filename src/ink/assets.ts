@@ -1,6 +1,8 @@
 // Loads and caches images and rendered PDF page backgrounds for drawing.
-import * as pdfjs from 'pdfjs-dist';
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+// The "legacy" build carries polyfills (e.g. Promise.withResolvers) that the tablet's
+// Chrome 114 WebView needs; the regular build fails there.
+import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
+import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { getAsset } from '../core/db';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
