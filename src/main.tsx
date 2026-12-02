@@ -1,0 +1,2 @@
+import { boot } from './boot';
+void boot('app');
