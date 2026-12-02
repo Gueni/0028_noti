@@ -20,7 +20,7 @@ npm run build        # output goes to dist/
 ```
 
 **Option A: GitHub Pages (free, updates automatically).**
-1. Create a GitHub repository and push this folder to it (the `main` branch).
+1. Create a GitHub repository and push this folder to it (`main` or `master` branch).
 2. In the repository, open **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
 3. The workflow in `.github/workflows/deploy.yml` builds and publishes the app every time you push.
    The address will be `https://<your-user>.github.io/<repo>/`.
