@@ -121,5 +121,10 @@ app.whenReady().then(() => {
   win.removeMenu();
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
   win.loadURL('noti://app/viewer.html');
+  // A crashed page (seen once on a first start) would leave a blank window: reload it.
+  let crashes = 0;
+  win.webContents.on('render-process-gone', (_, d) => {
+    if (d.reason !== 'clean-exit' && ++crashes <= 3) setTimeout(() => win?.loadURL('noti://app/viewer.html'), 500);
+  });
 });
 app.on('window-all-closed', () => app.quit());
