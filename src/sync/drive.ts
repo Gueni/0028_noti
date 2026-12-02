@@ -6,6 +6,7 @@
 //  - Stay-signed-in mode (client ID + client secret of your own OAuth client): uses the
 //    code flow and keeps a refresh token on the device, so sync keeps working unattended.
 import { settings } from '../core/settings';
+import { android, isAndroidApp, nativeToken } from '../core/platform';
 
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const TOKEN_KEY = 'noti.drive.token';
@@ -86,6 +87,13 @@ export class AuthNeeded extends Error {
 
 /** Interactive sign-in. Must be called from a click/tap handler (it opens a popup). */
 export async function connect(): Promise<void> {
+  if (isAndroidApp) {
+    // Google Play services: account picker + consent the first time, silent afterwards.
+    const t = await nativeToken(true);
+    saveToken(t, 3000);
+    localStorage.setItem('noti.drive.linked', '1');
+    return;
+  }
   if (!clientId()) throw new Error('Add your Google OAuth client ID in Settings first');
   const gis = await loadGis();
   if (clientSecret()) {
@@ -122,6 +130,10 @@ export async function disconnect() {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(REFRESH_KEY);
   localStorage.removeItem('noti.drive.linked');
+  if (t && isAndroidApp) {
+    android!.clearToken(t);
+    return;
+  }
   if (t) {
     try {
       (await loadGis()).revoke(t);
@@ -140,6 +152,17 @@ async function tokenEndpoint(params: Record<string, string>) {
 /** A valid access token, refreshing silently when a refresh token is stored. */
 export async function getToken(): Promise<string> {
   if (token && token.exp > Date.now()) return token.value;
+  if (isAndroidApp) {
+    if (!isLinked()) throw new AuthNeeded();
+    try {
+      const t = await nativeToken(false);
+      saveToken(t, 3000);
+      return t;
+    } catch (e) {
+      if (/AUTH_NEEDED/.test(String(e))) throw new AuthNeeded();
+      throw e;
+    }
+  }
   const rt = localStorage.getItem(REFRESH_KEY);
   if (rt && clientSecret()) {
     try {
@@ -172,6 +195,7 @@ async function req(url: string, init: RequestInit = {}, retry = true): Promise<R
   const t = await getToken();
   const res = await fetch(url, { ...init, headers: { ...(init.headers || {}), Authorization: `Bearer ${t}` } });
   if (res.status === 401 && retry) {
+    if (token && isAndroidApp) android!.clearToken(token.value);
     token = null;
     localStorage.removeItem(TOKEN_KEY);
     return req(url, init, false);

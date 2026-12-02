@@ -4,6 +4,7 @@ import { PAGE_W, uid } from '../core/model';
 import { storeBlob } from '../core/db';
 import { pdfjs } from '../ink/assets';
 import { renderPageCanvas } from '../ink/render';
+import { android, desktop, blobToBase64 } from '../core/platform';
 
 /** Turn a PDF file into annotatable pages (each PDF page becomes a page background). */
 export async function pdfToPages(file: Blob): Promise<Page[]> {
@@ -51,7 +52,15 @@ export function safeFileName(title: string) {
   return (title.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'note').slice(0, 120);
 }
 
-export function downloadBlob(blob: Blob, name: string) {
+export async function downloadBlob(blob: Blob, name: string): Promise<string> {
+  if (android) {
+    android.saveFile(name, blob.type || 'application/pdf', await blobToBase64(blob));
+    return 'Downloads/Noti';
+  }
+  if (desktop) {
+    const where = await desktop.savePdf(name, await blob.arrayBuffer());
+    return where ?? '';
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = name;
@@ -59,10 +68,15 @@ export function downloadBlob(blob: Blob, name: string) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 30_000);
+  return 'Downloads';
 }
 
 /** Share sheet on Android (send to Drive, email, WhatsApp…), download elsewhere. */
 export async function shareOrDownload(blob: Blob, name: string) {
+  if (android) {
+    android.shareFile(name, blob.type || 'application/pdf', await blobToBase64(blob));
+    return;
+  }
   const file = new File([blob], name, { type: blob.type });
   if (navigator.canShare?.({ files: [file] })) {
     try {
@@ -72,5 +86,5 @@ export async function shareOrDownload(blob: Blob, name: string) {
       if ((e as DOMException).name === 'AbortError') return;
     }
   }
-  downloadBlob(blob, name);
+  await downloadBlob(blob, name);
 }

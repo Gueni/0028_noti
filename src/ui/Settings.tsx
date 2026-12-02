@@ -6,6 +6,7 @@ import * as drive from '../sync/drive';
 import { syncNow, syncState, syncMsg, lastSync, driveRootId, notesPendingUpload } from '../sync/sync';
 import { Icon } from './icons';
 import { Modal, timeAgo, toast } from './common';
+import { desktop, isAndroidApp, isDesktopApp } from '../core/platform';
 
 export function SyncBadge(p: { onClick: () => void }) {
   const s = syncState.value;
@@ -51,8 +52,13 @@ export function SettingsModal(p: { onClose: () => void }) {
   const [cid, setCid] = useState(s.clientId);
   const [secret, setSecret] = useState(drive.getClientSecret());
   const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
   const [usage, setUsage] = useState('');
   const linked = syncState.value !== 'off';
+  const [folder, setFolder] = useState<string | null>(null);
+  useEffect(() => {
+    desktop?.notiRoot().then(setFolder);
+  }, [syncState.value]);
 
   useEffect(() => {
     navigator.storage?.estimate?.().then((e) => {
@@ -61,16 +67,19 @@ export function SettingsModal(p: { onClose: () => void }) {
   }, []);
 
   const connect = async () => {
-    setSettings({ clientId: cid.trim() });
-    drive.setClientSecret(secret);
+    if (!isAndroidApp) {
+      setSettings({ clientId: cid.trim() });
+      drive.setClientSecret(secret);
+    }
     setBusy(true);
+    setErr('');
     try {
       await drive.connect();
       syncState.value = 'idle';
       toast('Google Drive connected');
       await syncNow();
     } catch (e) {
-      toast((e as Error).message, 4000);
+      setErr((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -84,14 +93,35 @@ export function SettingsModal(p: { onClose: () => void }) {
 
   return (
     <Modal title="Settings" onClose={p.onClose} wide>
-      <section>
+      {isDesktopApp && (
+        <section>
+          <h3><Icon name="drive" size={18} /> Notes folder</h3>
+          <p class="hint">Noti Viewer reads your notes from Google Drive for Desktop on this PC. Nothing to sign in to, and it never changes your notes.</p>
+          <div class="row">
+            <div>
+              <div><b>{folder ?? 'Noti folder not found yet'}</b></div>
+              <div class="hint">{syncMsg.value || (lastSync.value ? `Updated ${timeAgo(lastSync.value)}` : '')}</div>
+            </div>
+            <div class="row-actions">
+              <button class="btn" onClick={() => syncNow()}>Refresh</button>
+              <button class="btn" onClick={async () => { const r = await desktop!.pickRoot(); if (r) { setFolder(r); syncNow(); } }}>Change…</button>
+            </div>
+          </div>
+          {folder && <button class="btn link" onClick={() => desktop!.openFolder('PDF')}>Open the PDF copies in Explorer</button>}
+        </section>
+      )}
+      {!isDesktopApp && <section>
         <h3><Icon name="drive" size={18} /> Google Drive sync</h3>
         <p class="hint">
           {ro
             ? 'Sign in with the same Google account as your tablet to see your notes here. This viewer only reads from Drive and never changes your notes.'
             : 'Your notes are saved on this tablet and copied to a "Noti" folder in your Google Drive automatically, with a PDF copy of each note in Noti/PDF.'}
         </p>
-        {!linked && (
+        {!linked && isAndroidApp && (
+          <button class="btn primary" disabled={busy} onClick={connect}>{busy ? 'Connecting…' : 'Connect Google Drive'}</button>
+        )}
+        {err && <p class="hint selectable" style={{ color: 'var(--danger)' }}>{err}</p>}
+        {!linked && !isAndroidApp && (
           <>
             <label class="field">
               <span>OAuth client ID</span>
@@ -128,7 +158,7 @@ export function SettingsModal(p: { onClose: () => void }) {
             <button class="btn danger subtle" onClick={disconnect}>Disconnect Drive</button>
           </>
         )}
-      </section>
+      </section>}
 
       {!ro && (
         <section>

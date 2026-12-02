@@ -2,3 +2,13 @@ node_modules
 dist
 .env.local
 tablet-install-qr.png
+android/keystore/
+android/keystore.properties
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/web/
+desktop/node_modules/
+desktop/dist/
+desktop/web/

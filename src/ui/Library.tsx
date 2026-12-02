@@ -4,6 +4,7 @@ import * as store from '../core/store';
 import { metas, notebooks, readOnlyApp } from '../core/store';
 import type { NoteMeta } from '../core/model';
 import { getNote } from '../core/db';
+import { android, desktop } from '../core/platform';
 import { Icon } from './icons';
 import { Menu, ask, confirmDlg, pickFile, timeAgo, toast, type MenuItem } from './common';
 import { SyncBadge } from './Settings';
@@ -25,8 +26,8 @@ export async function exportNotePdf(id: string, share = false) {
     const name = safeFileName(n.title) + '.pdf';
     if (share) await shareOrDownload(blob, name);
     else {
-      downloadBlob(blob, name);
-      toast('Saved ' + name + ' to Downloads');
+      const where = await downloadBlob(blob, name);
+      if (where && !android) toast('Saved ' + name + (where === 'Downloads' ? ' to Downloads' : ''));
     }
   } catch (e) {
     toast('PDF export failed: ' + (e as Error).message, 5000);
@@ -34,6 +35,8 @@ export async function exportNotePdf(id: string, share = false) {
 }
 
 export const canShareFiles = () => {
+  if (android) return true;
+  if (desktop) return false;
   try {
     return !!navigator.canShare?.({ files: [new File([''], 'x.pdf', { type: 'application/pdf' })] });
   } catch {

@@ -2,7 +2,9 @@ import { render } from 'preact';
 import { registerSW } from 'virtual:pwa-register';
 import { initDB } from './core/db';
 import { readOnlyApp, refresh } from './core/store';
-import { initSync } from './sync/sync';
+import { initSync, syncNow, syncState } from './sync/sync';
+import { isAndroidApp, isDesktopApp } from './core/platform';
+import * as drive from './sync/drive';
 import { App } from './ui/App';
 import './ui/styles.css';
 
@@ -13,5 +15,12 @@ export async function boot(kind: 'app' | 'viewer') {
   await refresh();
   initSync(kind === 'viewer' ? 'pull' : 'two-way');
   render(<App />, document.getElementById('root')!);
-  if (import.meta.env.PROD) registerSW({ immediate: true });
+  // The native apps ship their own copy of the app, so no offline service worker there.
+  if (import.meta.env.PROD && !isAndroidApp && !isDesktopApp) registerSW({ immediate: true });
+  // Android app: ask for the Google account once, on first launch.
+  if (isAndroidApp && !drive.isLinked()) {
+    setTimeout(() => {
+      drive.connect().then(() => { syncState.value = 'idle'; return syncNow(); }, () => {});
+    }, 800);
+  }
 }

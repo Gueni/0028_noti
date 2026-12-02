@@ -17,9 +17,11 @@ import { metas, onLocalChange, openNoteId, refresh } from '../core/store';
 import { makeThumb } from '../ink/render';
 import { noteToPdf, safeFileName } from '../pdf/pdf';
 import * as drive from './drive';
+import { isAndroidApp, isDesktopApp, desktop } from '../core/platform';
+import { runLocalPull } from './local';
 
 export type SyncState = 'off' | 'idle' | 'syncing' | 'error' | 'auth';
-export const syncState = signal<SyncState>(drive.isLinked() ? 'idle' : 'off');
+export const syncState = signal<SyncState>(drive.isLinked() || isDesktopApp ? 'idle' : 'off');
 export const syncMsg = signal('');
 export const lastSync = signal<number>(Number(localStorage.getItem('noti.lastSync') || 0));
 export const driveRootId = signal<string | null>(localStorage.getItem('noti.rootId'));
@@ -40,6 +42,7 @@ interface Library {
 export function initSync(m: 'two-way' | 'pull') {
   mode = m;
   if (m === 'two-way') onLocalChange(() => schedule(15_000));
+  desktop?.onChange(() => schedule(1500));
   // Periodic + on-resume sync keeps devices in step.
   setInterval(() => schedule(0), m === 'pull' ? 60_000 : 120_000);
   document.addEventListener('visibilitychange', () => {
@@ -49,15 +52,15 @@ export function initSync(m: 'two-way' | 'pull') {
   window.addEventListener('online', () => schedule(1000));
   // An expired sign-in is renewed on the user's next tap (popups need a gesture).
   document.addEventListener('pointerup', () => {
-    if (syncState.value === 'auth' && drive.isLinked() && !drive.getClientSecret() && !openNoteId.value) {
+    if (syncState.value === 'auth' && drive.isLinked() && !isAndroidApp && !drive.getClientSecret() && !openNoteId.value) {
       drive.connect().then(() => schedule(0), () => {});
     }
   }, true);
-  if (drive.isLinked()) schedule(1500);
+  if (drive.isLinked() || isDesktopApp) schedule(isDesktopApp ? 100 : 1500);
 }
 
 export function schedule(ms: number) {
-  if (!drive.isLinked() || !settings.value.clientId) return;
+  if (!isDesktopApp && (!drive.isLinked() || (!isAndroidApp && !settings.value.clientId))) return;
   if (!settings.value.autoSync && ms > 0) return;
   clearTimeout(timer);
   timer = window.setTimeout(() => void syncNow(), ms);
@@ -95,6 +98,13 @@ export function syncNow(): Promise<void> {
 }
 
 async function runSync() {
+  if (isDesktopApp) {
+    syncState.value = 'syncing';
+    syncMsg.value = 'Reading Google Drive folder…';
+    await runLocalPull((m) => (syncMsg.value = m));
+    await refresh();
+    return;
+  }
   syncState.value = 'syncing';
   syncMsg.value = 'Syncing…';
   await drive.getToken();
@@ -145,7 +155,7 @@ async function runSync() {
   const remoteById = new Map(noteFiles.filter((f) => f.appProperties?.noteId).map((f) => [f.appProperties!.noteId, f]));
   const localMetas = await db.allMetas();
   const localById = new Map(localMetas.map((m) => [m.id, m]));
-  const remoteAssets = new Map(assetFiles.map((f) => [f.appProperties?.assetId ?? f.name.replace(/^asset_/, ''), f]));
+  const remoteAssets = new Map(assetFiles.map((f) => [f.appProperties?.assetId ?? f.name.replace(/^asset_/, '').replace(/.w+$/, ''), f]));
   const ids = new Set([...remoteById.keys(), ...localById.keys()]);
   let done = 0;
   const toPdf: Note[] = [];
@@ -242,7 +252,7 @@ async function pushNote(id: string, fileId: string | undefined, notesDir: string
     if (remoteAssets.has(aid)) continue;
     const a = await db.getAsset(aid);
     if (!a) continue;
-    const f = await drive.upload({ name: 'asset_' + aid, parent: assetsDir, mime: a.mime, appProperties: { assetId: aid }, body: a.blob });
+    const f = await drive.upload({ name: 'asset_' + aid + extFor(a.mime), parent: assetsDir, mime: a.mime, appProperties: { assetId: aid }, body: a.blob });
     remoteAssets.set(aid, f);
   }
   const f = await drive.upload({
@@ -275,6 +285,11 @@ async function pullNote(f: drive.DFile, remoteAssets: Map<string, drive.DFile>, 
     thumb = await makeThumb(note.pages[0]);
   } catch { /* best effort */ }
   await db.putNote(note, { ...extra, thumb });
+}
+
+export function extFor(mime: string) {
+  const m: Record<string, string> = { 'application/pdf': '.pdf', 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp', 'image/gif': '.gif', 'audio/webm': '.webm', 'audio/ogg': '.ogg', 'audio/mp4': '.m4a', 'audio/mpeg': '.mp3' };
+  return m[mime.split(';')[0]] ?? '';
 }
 
 /** For the settings screen. */

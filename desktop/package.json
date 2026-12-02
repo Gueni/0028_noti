@@ -1,0 +1,24 @@
+{
+  "name": "noti-viewer",
+  "productName": "Noti Viewer",
+  "version": "1.0.0",
+  "description": "Read-only viewer for Noti notes synced by Google Drive for Desktop",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis"
+  },
+  "build": {
+    "appId": "com.gueni.noti.viewer",
+    "productName": "Noti Viewer",
+    "directories": { "output": "dist" },
+    "files": ["main.js", "preload.js", "web/**", "icon.png"],
+    "win": { "target": ["nsis"], "icon": "icon.png" },
+    "nsis": { "oneClick": true, "createDesktopShortcut": true, "runAfterFinish": true, "shortcutName": "Noti Viewer" }
+  },
+  "devDependencies": {
+    "electron": "^41.7.1",
+    "electron-builder": "^26.18.0"
+  }
+}
