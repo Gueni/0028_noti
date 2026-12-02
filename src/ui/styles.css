@@ -51,6 +51,7 @@ code { background: var(--panel-2); padding: 1px 6px; border-radius: 6px; font-si
   display: inline-grid; place-items: center; flex: none;
 }
 .ib:not(:disabled):hover { background: var(--panel-2); }
+.ib.on { background: var(--accent-soft); color: var(--accent); }
 .ib.sm { width: 32px; height: 32px; border-radius: 8px; }
 .ib.danger, .danger { color: var(--danger); }
 .btn {
@@ -168,9 +169,10 @@ code { background: var(--panel-2); padding: 1px 6px; border-radius: 6px; font-si
 .title-input:focus { outline: 0; background: var(--panel-2); }
 .toolbar {
   display: flex; align-items: center; gap: 10px; padding: 6px 10px; background: var(--panel);
-  border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none;
+  border-bottom: 1px solid var(--line); flex-wrap: wrap; row-gap: 4px;
 }
-.tools { display: flex; gap: 2px; align-items: center; }
+/* Everything stays visible: when it doesn't fit on one row, the colors go to a second row. */
+.tools { display: flex; gap: 2px; align-items: center; flex-wrap: wrap; }
 .tool {
   position: relative; border: 0; background: transparent; width: 48px; height: 48px; border-radius: 12px;
   display: grid; place-items: center; color: var(--muted);
@@ -178,7 +180,7 @@ code { background: var(--panel-2); padding: 1px 6px; border-radius: 6px; font-si
 .tool.on { background: var(--accent-soft); color: var(--accent); }
 .tool-dot { position: absolute; bottom: 5px; left: 50%; width: 14px; height: 4px; margin-left: -7px; border-radius: 3px; box-shadow: 0 0 0 1px rgba(127,127,127,0.35); }
 .tb-sep { width: 1px; height: 28px; background: var(--line); margin: 0 6px; }
-.quick-colors { display: flex; gap: 8px; align-items: center; margin-left: auto; padding-left: 8px; }
+.quick-colors { display: flex; gap: 8px; align-items: center; margin-left: auto; padding-left: 8px; flex-wrap: wrap; }
 .swatch {
   width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--panel); box-shadow: 0 0 0 1px var(--line);
   padding: 0; flex: none; display: grid; place-items: center;
@@ -190,7 +192,31 @@ code { background: var(--panel-2); padding: 1px 6px; border-radius: 6px; font-si
 .swatch.custom input { opacity: 0; position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
 .swatches { display: flex; gap: 8px; flex-wrap: wrap; }
 
-.canvas-wrap { flex: 1; position: relative; overflow: hidden; }
+.note-body { flex: 1; display: flex; min-height: 0; }
+.canvas-wrap { flex: 1; position: relative; overflow: hidden; min-width: 0; }
+.thumb-rail {
+  width: 150px; flex: none; overflow-y: auto; background: var(--panel); border-right: 1px solid var(--line);
+  padding: 10px 12px 80px; display: flex; flex-direction: column; gap: 12px; overscroll-behavior: contain;
+}
+.thumb-rail .rail-thumb { border: 2px solid transparent; padding: 0; background: transparent; border-radius: 6px; position: relative; display: block; width: 100%; cursor: pointer; }
+.thumb-rail .rail-thumb.on { border-color: var(--accent); }
+.thumb-rail img, .thumb-rail .thumb-blank { width: 100%; display: block; border-radius: 4px; box-shadow: 0 0 0 1px var(--line); background: #fff; }
+.thumb-rail .thumb-blank { aspect-ratio: 1 / 1.414; }
+.thumb-rail .rail-num { display: block; text-align: center; font-size: 12px; color: var(--muted); margin-top: 3px; }
+.thumb-rail .rail-thumb.on + .rail-num { color: var(--accent); font-weight: 600; }
+.thumb-rail .rail-add { border: 1.5px dashed var(--line); background: transparent; border-radius: 6px; padding: 14px 0; color: var(--muted); display: grid; place-items: center; }
+@media (max-width: 560px) {
+  .thumb-rail { position: absolute; z-index: 7; top: 0; bottom: 0; left: 0; box-shadow: var(--shadow); }
+  .note-body { position: relative; }
+}
+.page-nav {
+  position: absolute; left: 50%; bottom: max(10px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+  display: flex; align-items: center; gap: 2px; background: rgba(20,22,26,0.72); color: #fff; border-radius: 22px; padding: 2px; z-index: 4;
+}
+.page-nav button { border: 0; background: transparent; color: #fff; width: 36px; height: 32px; border-radius: 16px; display: grid; place-items: center; }
+.page-nav button:disabled { opacity: 0.35; }
+.page-nav span { font-size: 12px; padding: 0 6px; }
+.menu-item.checked { color: var(--accent); font-weight: 600; }
 .canvas-host { position: absolute; inset: 0; background: var(--canvas-bg); }
 .ed-host { touch-action: none; }
 .ed-canvas { position: absolute; inset: 0; display: block; }

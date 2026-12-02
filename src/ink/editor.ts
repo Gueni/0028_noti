@@ -15,6 +15,8 @@ export interface SelectionInfo {
   count: number;
 }
 
+export type ScrollMode = 'vertical' | 'horizontal' | 'single' | 'double';
+
 export interface ViewInfo {
   page: number;
   total: number;
@@ -56,8 +58,24 @@ export class Editor {
   private y = 0;
   private z = 1;
   private tops: number[] = [];
-  private totalH = 0;
+  private lefts: number[] = [];
+  /** content bounds in doc units */
+  private bx0 = 0;
+  private by0 = 0;
+  private bx1 = 0;
+  private by1 = 0;
+  /** width that "fit width" fits: one page, or two side by side */
+  private unitW = 400;
   private maxW = 0;
+  private mode: ScrollMode = 'vertical';
+  /** single-page mode: the page shown */
+  private cur = 0;
+  /** single-page mode: how far a drag pulled past the page edge (screen px) */
+  private pull: [number, number] = [0, 0];
+  private wheelPull = 0;
+  private wheelT = 0;
+  /** zoom is "fit width" (not zoomed by hand), so it follows size changes such as the sidebar */
+  private fitted = true;
   private g: Gesture | null = null;
   private touches = new Map<number, { x: number; y: number }>();
   private undoStack: Page[][] = [];
@@ -76,9 +94,10 @@ export class Editor {
   private lastView = '';
   private disposed = false;
 
-  constructor(host: HTMLElement, pages: Page[], private readOnly: boolean, private cb: EditorCallbacks = {}) {
+  constructor(host: HTMLElement, pages: Page[], private readOnly: boolean, private cb: EditorCallbacks = {}, mode: ScrollMode = 'vertical') {
     this.host = host;
     this.pages = pages;
+    this.mode = mode;
     host.classList.add('ed-host');
     this.main = document.createElement('canvas');
     this.over = document.createElement('canvas');
@@ -159,26 +178,79 @@ export class Editor {
   }
 
   get currentPage() {
+    if (this.mode === 'single') return Math.min(this.cur, Math.max(0, this.pages.length - 1));
+    // The page nearest the middle of the screen (first one wins ties). Sideways, several pages fit
+    // on screen, so look where the first page of the screen sits instead.
+    const vw = this.w / this.z;
+    const cx = this.x + (this.mode === 'horizontal' ? Math.min(vw / 2, this.maxW / 2 + 16 / this.z) : vw / 2);
     const cy = this.y + this.h / this.z / 2;
-    for (let i = 0; i < this.pages.length; i++) if (cy < this.tops[i] + this.pages[i].h + PAGE_GAP / 2) return i;
-    return Math.max(0, this.pages.length - 1);
+    let best = 0, bd = Infinity;
+    for (let i = 0; i < this.pages.length; i++) {
+      const p = this.pages[i], l = this.lefts[i], t = this.tops[i];
+      const dx = Math.max(l - cx, 0, cx - (l + p.w)), dy = Math.max(t - cy, 0, cy - (t + p.h));
+      const d = dx * dx + dy * dy;
+      if (d < bd - 1e-6) { bd = d; best = i; }
+    }
+    // Two-page mode works in pairs: 1-2, 3-4, …
+    return this.mode === 'double' ? best - (best % 2) : best;
+  }
+
+  get scrollMode() {
+    return this.mode;
+  }
+
+  setScrollMode(m: ScrollMode) {
+    if (m === this.mode) return;
+    const cp = this.currentPage;
+    this.mode = m;
+    this.cur = cp;
+    this.pull = [0, 0];
+    this.layout();
+    this.fitWidth();
+    this.scrollToPage(cp);
   }
 
   scrollToPage(i: number) {
+    if (!this.pages.length) return;
     i = Math.max(0, Math.min(this.pages.length - 1, i));
-    this.y = this.tops[i] - 16 / this.z;
+    if (this.mode === 'double') i -= i % 2;
+    const vw = this.w / this.z;
+    if (this.mode === 'single') {
+      this.cur = i;
+      this.pull = [0, 0];
+      this.x = this.lefts[i] + this.pages[i].w / 2 - vw / 2;
+      this.y = this.tops[i] - 12 / this.z;
+    } else if (this.mode === 'horizontal') {
+      this.x = this.lefts[i] - 16 / this.z;
+      this.y = this.tops[i] - 12 / this.z;
+    } else {
+      this.y = this.tops[i] - 16 / this.z;
+    }
     this.clampView();
     this.invalidate();
+  }
+
+  /** Next / previous page (or pair of pages in two-page mode). */
+  nextPage(d = 1) {
+    this.scrollToPage(this.currentPage + (this.mode === 'double' ? 2 * d : d));
   }
 
   fitWidth() {
     if (!this.w) return;
     const cp = this.pages.length ? this.currentPage : 0;
-    this.z = Math.min(2, (this.w - 24) / this.maxW);
-    this.x = -this.w / this.z / 2;
-    this.y = (this.tops[cp] ?? 0) - 12 / this.z;
-    this.clampView();
-    this.invalidate();
+    this.z = this.fitZoom();
+    this.fitted = true;
+    this.x = (this.lefts[cp] ?? 0) + (this.pages[cp]?.w ?? 0) / 2 - this.w / this.z / 2;
+    this.scrollToPage(cp);
+  }
+
+  private fitZoom() {
+    if (this.mode === 'horizontal') {
+      // Whole pages side by side: also fit the tallest page into the screen height.
+      const maxH = Math.max(400, ...this.pages.map((p) => p.h));
+      return Math.min(2, (this.w - 24) / this.unitW, (this.h - 24) / maxH);
+    }
+    return Math.min(2, (this.w - 24) / this.unitW);
   }
 
   zoomBy(f: number) {
@@ -261,14 +333,58 @@ export class Editor {
   // ---------------- internals: layout & view ----------------
 
   private layout() {
-    let y = 0;
-    this.tops = this.pages.map((p) => {
-      const t = y;
-      y += p.h + PAGE_GAP;
-      return t;
-    });
-    this.totalH = Math.max(0, y - PAGE_GAP);
-    this.maxW = Math.max(400, ...this.pages.map((p) => p.w));
+    const ps = this.pages, n = ps.length;
+    this.maxW = Math.max(400, ...ps.map((p) => p.w));
+    this.tops = new Array(n);
+    this.lefts = new Array(n);
+    if (this.mode === 'horizontal' || this.mode === 'single') {
+      // Pages in a row (single-page mode shows one of them at a time).
+      let x = 0;
+      ps.forEach((p, i) => {
+        this.lefts[i] = x;
+        this.tops[i] = 0;
+        x += p.w + PAGE_GAP;
+      });
+      this.unitW = this.maxW;
+    } else if (this.mode === 'double') {
+      // Two pages side by side, rows going down.
+      let y = 0;
+      for (let i = 0; i < n; i += 2) {
+        const a = ps[i], b = ps[i + 1];
+        this.lefts[i] = -PAGE_GAP / 2 - a.w;
+        this.tops[i] = y;
+        if (b) {
+          this.lefts[i + 1] = PAGE_GAP / 2;
+          this.tops[i + 1] = y;
+        }
+        y += Math.max(a.h, b?.h ?? 0) + PAGE_GAP;
+      }
+      this.unitW = 2 * this.maxW + PAGE_GAP;
+    } else {
+      let y = 0;
+      ps.forEach((p, i) => {
+        this.lefts[i] = -p.w / 2;
+        this.tops[i] = y;
+        y += p.h + PAGE_GAP;
+      });
+      this.unitW = this.maxW;
+    }
+    this.cur = Math.min(this.cur, Math.max(0, n - 1));
+    this.computeBounds();
+  }
+
+  private computeBounds() {
+    const ps = this.pages;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const idx = this.mode === 'single' ? (ps.length ? [this.cur] : []) : ps.map((_, i) => i);
+    for (const i of idx) {
+      x0 = Math.min(x0, this.lefts[i]);
+      y0 = Math.min(y0, this.tops[i]);
+      x1 = Math.max(x1, this.lefts[i] + ps[i].w);
+      y1 = Math.max(y1, this.tops[i] + ps[i].h);
+    }
+    if (!isFinite(x0)) [x0, y0, x1, y1] = [-200, 0, 200, 400];
+    [this.bx0, this.by0, this.bx1, this.by1] = [x0, y0, x1, y1];
   }
 
   private resize() {
@@ -286,20 +402,82 @@ export class Editor {
     }
     this.bg = getComputedStyle(this.host).getPropertyValue('--canvas-bg').trim() || '#e9eaee';
     if (first) this.fitWidth();
-    else if (oldW) this.x += (oldW - this.w) / this.z / 2; // keep content centered on rotate
+    else if (oldW && this.fitted && oldW !== this.w) {
+      // Re-fit, keeping the same spot at the top middle of the screen.
+      const cx = this.x + oldW / this.z / 2;
+      this.z = this.fitZoom();
+      this.x = cx - this.w / this.z / 2;
+    } else if (oldW) this.x += (oldW - this.w) / this.z / 2; // keep content centered on rotate
     this.clampView();
     this.invalidate();
   }
 
   private clampView() {
+    if (this.mode === 'single') this.computeBounds();
     const vw = this.w / this.z, vh = this.h / this.z;
-    if (vw >= this.maxW + 40) this.x = -vw / 2;
-    else this.x = Math.max(-this.maxW / 2 - 20, Math.min(this.maxW / 2 + 20 - vw, this.x));
-    this.y = Math.max(-vh * 0.4, Math.min(this.totalH - vh * 0.6, this.y));
+    const pad = 20 / this.z;
+    // Along the scroll direction you can go a little past the ends; across it, content that fits
+    // is centered. A single page is centered both ways when it fits.
+    const single = this.mode === 'single';
+    const axis = (pos: number, v: number, lo: number, hi: number, main: boolean) => {
+      if (v >= hi - lo + 2 * pad && (!main || single)) return (lo + hi) / 2 - v / 2;
+      const slack = main && !single ? v * 0.4 : pad;
+      return Math.max(lo - slack, Math.min(hi + slack - v, pos));
+    };
+    const horiz = this.mode === 'horizontal';
+    this.x = axis(this.x, vw, this.bx0, this.bx1, horiz);
+    this.y = axis(this.y, vh, this.by0, this.by1, !horiz);
+  }
+
+  /** Moves the view by a screen delta. In single-page mode, pushing past the page edge builds up a pull. */
+  private panBy(ddx: number, ddy: number) {
+    if (this.mode !== 'single') {
+      this.x -= ddx / this.z;
+      this.y -= ddy / this.z;
+      this.clampView();
+      this.invalidate();
+      return;
+    }
+    const d = [-ddx, -ddy];
+    for (const k of [0, 1]) {
+      // Moving back first releases the pull.
+      if (!this.pull[k]) continue;
+      const np = this.pull[k] + d[k];
+      if (Math.sign(np) === Math.sign(this.pull[k])) { this.pull[k] = np; d[k] = 0; }
+      else { this.pull[k] = 0; d[k] = np; }
+    }
+    const tx = this.x + d[0] / this.z, ty = this.y + d[1] / this.z;
+    this.x = tx;
+    this.y = ty;
+    this.clampView();
+    this.pull[0] += (tx - this.x) * this.z;
+    this.pull[1] += (ty - this.y) * this.z;
+    this.invalidate();
+  }
+
+  /** Single-page mode: a long enough pull past the edge turns the page. */
+  private flipIfPulled() {
+    const [px, py] = this.pull;
+    this.pull = [0, 0];
+    const d = Math.abs(px) > Math.abs(py) ? (Math.abs(px) > 90 ? Math.sign(px) : 0) : Math.abs(py) > 130 ? Math.sign(py) : 0;
+    if (d) this.turnPage(d, Math.abs(py) > Math.abs(px));
+    else this.invalidate();
+  }
+
+  private turnPage(d: number, vertical: boolean) {
+    const to = this.cur + d;
+    if (to < 0 || to >= this.pages.length) return this.invalidate();
+    this.scrollToPage(to);
+    // Going back by scrolling up lands at the bottom of the previous page.
+    if (d < 0 && vertical) {
+      this.y = this.by1;
+      this.clampView();
+    }
   }
 
   private zoomAt(sx: number, sy: number, z: number) {
     z = Math.max(0.25, Math.min(8, z));
+    this.fitted = false;
     const [dx, dy] = this.toDoc(sx, sy);
     this.z = z;
     this.x = dx - sx / z;
@@ -313,12 +491,13 @@ export class Editor {
   }
 
   private pageLeft(pi: number) {
-    return -this.pages[pi].w / 2;
+    return this.lefts[pi];
   }
 
   /** Page index under a doc point (with optional slack), or -1. */
   private pageAt(dx: number, dy: number, slack = 0) {
     for (let i = 0; i < this.pages.length; i++) {
+      if (this.mode === 'single' && i !== this.cur) continue;
       const p = this.pages[i], l = this.pageLeft(i), t = this.tops[i];
       if (dx >= l - slack && dx <= l + p.w + slack && dy >= t - slack && dy <= t + p.h + slack) return i;
     }
@@ -452,7 +631,9 @@ export class Editor {
 
   private pageTransform(ctx: CanvasRenderingContext2D, pi: number) {
     const s = this.dpr * this.z;
-    ctx.setTransform(s, 0, 0, s, (this.pageLeft(pi) - this.x) * s, (this.tops[pi] - this.y) * s);
+    // Rubber-band feedback while pulling to turn a page.
+    const ox = -this.pull[0] * 0.35 * this.dpr, oy = -this.pull[1] * 0.35 * this.dpr;
+    ctx.setTransform(s, 0, 0, s, (this.pageLeft(pi) - this.x) * s + ox, (this.tops[pi] - this.y) * s + oy);
   }
 
   private drawMain() {
@@ -461,12 +642,14 @@ export class Editor {
     ctx.fillStyle = this.bg;
     ctx.fillRect(0, 0, this.main.width, this.main.height);
     const vy0 = this.y, vy1 = this.y + this.h / this.z;
+    const vx0 = this.x - 200, vx1 = this.x + this.w / this.z + 200;
     const hidden = new Set<string>();
     if (this.g?.kind === 'sel' && this.sel) this.sel.ids.forEach((i) => hidden.add(i));
     if (this.textEdit) hidden.add(this.textEdit.el.id);
     for (let i = 0; i < this.pages.length; i++) {
-      const p = this.pages[i], t = this.tops[i];
-      if (t + p.h < vy0 || t > vy1) continue;
+      const p = this.pages[i], t = this.tops[i], l = this.lefts[i];
+      if (this.mode === 'single' && i !== this.cur) continue;
+      if (t + p.h < vy0 - 200 || t > vy1 + 200 || l + p.w < vx0 || l > vx1) continue;
       this.pageTransform(ctx, i);
       ctx.save();
       ctx.shadowColor = 'rgba(0,0,0,0.18)';
@@ -613,6 +796,7 @@ export class Editor {
           const [a, b] = [...this.touches.keys()];
           const pa = this.touches.get(a)!, pb = this.touches.get(b)!;
           const mid: [number, number] = [(pa.x + pb.x) / 2, (pa.y + pb.y) / 2];
+          this.pull = [0, 0];
           this.g = { kind: 'pinch', ids: [a, b], d0: Math.hypot(pa.x - pb.x, pa.y - pb.y) || 1, z0: this.z, mid0: this.toDoc(...mid), t0: performance.now(), moved: false };
           this.invalidate();
         }
@@ -772,6 +956,7 @@ export class Editor {
       const mx = (pa.x + pb.x) / 2, my = (pa.y + pb.y) / 2;
       const z = Math.max(0.25, Math.min(8, g.z0 * (d / g.d0)));
       if (Math.abs(d / g.d0 - 1) > 0.04 || Math.hypot(...this.screenDelta(g.mid0, mx, my, z)) > 8) g.moved = true;
+      if (Math.abs(d / g.d0 - 1) > 0.04) this.fitted = false;
       this.z = z;
       this.x = g.mid0[0] - mx / z;
       this.y = g.mid0[1] - my / z;
@@ -788,10 +973,7 @@ export class Editor {
       g.vel = [0.8 * (ddx / dt) + 0.2 * g.vel[0], 0.8 * (ddy / dt) + 0.2 * g.vel[1]];
       g.t = now;
       g.last = [sx, sy];
-      this.x -= ddx / this.z;
-      this.y -= ddy / this.z;
-      this.clampView();
-      this.invalidate();
+      this.panBy(ddx, ddy);
       return;
     }
     if (g.kind === 'laser') {
@@ -872,6 +1054,7 @@ export class Editor {
         const [sx, sy] = this.evPos(e);
         const isTap = performance.now() - g.tap.t < 250 && Math.hypot(sx - g.tap.x, sy - g.tap.y) < 8;
         if (isTap) this.tapTape(sx, sy, e.pointerId);
+        else if (this.pull[0] || this.pull[1]) this.flipIfPulled();
         else this.startInertia(g.vel);
         break;
       }
@@ -959,10 +1142,26 @@ export class Editor {
       this.zoomAt(sx, sy, this.z * Math.exp(-e.deltaY * 0.0025));
     } else {
       const k = e.deltaMode === 1 ? 30 : 1;
-      this.x += (e.shiftKey ? e.deltaY : e.deltaX) * k / this.z;
-      this.y += (e.shiftKey ? 0 : e.deltaY) * k / this.z;
-      this.clampView();
-      this.invalidate();
+      let ddx = (e.shiftKey ? e.deltaY : e.deltaX) * k, ddy = (e.shiftKey ? 0 : e.deltaY) * k;
+      // A plain mouse wheel scrolls sideways in horizontal mode.
+      if (this.mode === 'horizontal' && !e.shiftKey && Math.abs(e.deltaX) < 1) [ddx, ddy] = [ddy, 0];
+      if (this.mode !== 'single') return this.panBy(-ddx, -ddy);
+      const x0 = this.x, y0 = this.y;
+      this.panBy(-ddx, -ddy);
+      this.pull = [0, 0];
+      if (this.x !== x0 || this.y !== y0) {
+        this.wheelPull = 0;
+        return;
+      }
+      // Keep scrolling at the end of a page to turn it.
+      if (performance.now() - this.wheelT > 400) this.wheelPull = 0;
+      this.wheelT = performance.now();
+      this.wheelPull += Math.abs(ddy) >= Math.abs(ddx) ? ddy : ddx;
+      if (Math.abs(this.wheelPull) > 240) {
+        const d = Math.sign(this.wheelPull);
+        this.wheelPull = 0;
+        this.turnPage(d, Math.abs(ddy) >= Math.abs(ddx));
+      }
     }
   };
 

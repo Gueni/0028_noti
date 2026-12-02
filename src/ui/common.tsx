@@ -26,6 +26,8 @@ export interface MenuItem {
   label: string;
   icon?: string;
   danger?: boolean;
+  /** shows a check mark (current choice) */
+  checked?: boolean;
   onClick: () => void;
   hidden?: boolean;
 }
@@ -57,9 +59,10 @@ export function Menu(p: { anchor: HTMLElement | null; items: MenuItem[]; onClose
   return (
     <Popover anchor={p.anchor} onClose={p.onClose} class="menu">
       {p.items.filter((i) => !i.hidden).map((i) => (
-        <button class={'menu-item' + (i.danger ? ' danger' : '')} onClick={() => { p.onClose(); i.onClick(); }}>
+        <button class={'menu-item' + (i.danger ? ' danger' : '') + (i.checked ? ' checked' : '')} onClick={() => { p.onClose(); i.onClick(); }}>
           {i.icon && <Icon name={i.icon} size={18} />}
           <span>{i.label}</span>
+          {i.checked && <Icon name="check" size={16} />}
         </button>
       ))}
     </Popover>

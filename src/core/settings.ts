@@ -29,7 +29,10 @@ export interface Settings {
   theme: 'system' | 'light' | 'dark';
   defaultTemplate: Template;
   defaultPaper: string;
-  scrollDir: 'vertical';
+  /** how the pages of a note are laid out and scrolled */
+  scrollMode: 'vertical' | 'horizontal' | 'single' | 'double';
+  /** page thumbnails sidebar in the note view */
+  thumbsOpen: boolean;
   clientId: string;
   autoSync: boolean;
   pdfCopies: boolean;
@@ -70,7 +73,8 @@ export const settings = persisted<Settings>('noti.settings', {
   theme: 'system',
   defaultTemplate: 'lined',
   defaultPaper: '#ffffff',
-  scrollDir: 'vertical',
+  scrollMode: 'vertical',
+  thumbsOpen: false,
   clientId: (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) ?? '',
   autoSync: true,
   pdfCopies: true,

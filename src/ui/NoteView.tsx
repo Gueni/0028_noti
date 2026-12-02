@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { Editor, type SelectionInfo, type ViewInfo } from '../ink/editor';
+import { Editor, type ScrollMode, type SelectionInfo, type ViewInfo } from '../ink/editor';
+import { settings, setSettings } from '../core/settings';
 import * as db from '../core/db';
 import * as store from '../core/store';
 import { openNoteId, readOnlyApp } from '../core/store';
@@ -51,6 +52,10 @@ export function NoteView(p: { id: string; onBack: () => void }) {
   const [tapesShown, setTapesShown] = useState(true);
   const [audio, setAudio] = useState<AudioClip[]>([]);
   const [missing, setMissing] = useState(false);
+  /** current pages, for the thumbnails sidebar */
+  const [pageList, setPageList] = useState<Page[]>([]);
+  const mode = settings.value.scrollMode;
+  const railOpen = settings.value.thumbsOpen;
 
   // ---- load note + create editor ----
   useEffect(() => {
@@ -62,15 +67,17 @@ export function NoteView(p: { id: string; onBack: () => void }) {
       noteRef.current = n;
       setTitle(n.title);
       setAudio(n.audio ?? []);
+      setPageList(n.pages);
       ed.current = new Editor(host.current!, n.pages, ro, {
         onChange: (pages) => {
           n.pages = pages;
+          setPageList(pages);
           queueSave();
         },
         onSelection: setSel,
         onView: setView,
         onHistory: (u, r) => setHist({ u, r }),
-      });
+      }, settings.value.scrollMode);
     });
     return () => {
       alive = false;
@@ -92,6 +99,7 @@ export function NoteView(p: { id: string; onBack: () => void }) {
       setTitle(n.title);
       setAudio(n.audio ?? []);
       ed.current.replaceContent(n.pages);
+      setPageList(n.pages);
       toast('Updated from another device');
     });
   }, [remoteUpdate.value]);
@@ -137,8 +145,9 @@ export function NoteView(p: { id: string; onBack: () => void }) {
       else if (mod && e.key.toLowerCase() === 'v' && !ro) e2.paste();
       else if ((e.key === 'Delete' || e.key === 'Backspace') && !ro) e2.deleteSelection();
       else if (e.key === 'Escape') e2.clearSelection();
-      else if (e.key === 'PageDown') e2.scrollToPage(e2.currentPage + 1);
-      else if (e.key === 'PageUp') e2.scrollToPage(e2.currentPage - 1);
+      else if (e.key === 'PageDown') e2.nextPage(1);
+      else if (e.key === 'PageUp') e2.nextPage(-1);
+      else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !mod && e2.scrollMode !== 'vertical') e2.nextPage(e.key === 'ArrowRight' ? 1 : -1);
       else if (!mod && !ro) {
         const map: Record<string, Tool> = { p: 'pen', h: 'highlighter', e: 'eraser', l: 'lasso', s: 'shape', t: 'text' };
         if (map[e.key]) setTools({ tool: map[e.key] });
@@ -215,9 +224,24 @@ export function NoteView(p: { id: string; onBack: () => void }) {
     { label: 'Move note to trash', icon: 'trash', danger: true, hidden: ro, onClick: async () => { flushSave(); await store.trashNote(p.id); p.onBack(); } },
   ];
 
+  const MODES: { id: ScrollMode; label: string; icon: string }[] = [
+    { id: 'vertical', label: 'Continuous, vertical', icon: 'scrollV' },
+    { id: 'horizontal', label: 'Continuous, horizontal', icon: 'scrollH' },
+    { id: 'single', label: 'One page at a time', icon: 'single' },
+    { id: 'double', label: 'Two pages side by side', icon: 'double' },
+  ];
+  const setMode = (m: ScrollMode) => {
+    setSettings({ scrollMode: m });
+    ed.current?.setScrollMode(m);
+  };
+  const modeItems = (): MenuItem[] => MODES.map((m) => ({ label: m.label, icon: m.icon, checked: mode === m.id, onClick: () => setMode(m.id) }));
+  const step = mode === 'double' ? 2 : 1;
+
   const pageBadge = (
-    <div class="page-pill">
-      {view.page + 1} / {view.total} · {Math.round(view.zoom * 100)}%
+    <div class="page-nav">
+      <button onClick={() => ed.current?.nextPage(-1)} disabled={view.page === 0} aria-label="Previous page"><Icon name="left" size={18} /></button>
+      <span>{view.page + 1}{mode === 'double' && view.page + 1 < view.total ? `–${view.page + 2}` : ''} / {view.total} · {Math.round(view.zoom * 100)}%</span>
+      <button onClick={() => ed.current?.nextPage(1)} disabled={view.page + step >= view.total} aria-label="Next page"><Icon name="right" size={18} /></button>
     </div>
   );
 
@@ -225,6 +249,7 @@ export function NoteView(p: { id: string; onBack: () => void }) {
     <div class="note-screen">
       <header class="note-top">
         <button class="ib" onClick={p.onBack} aria-label="Back"><Icon name="back" /></button>
+        <button class={'ib' + (railOpen ? ' on' : '')} onClick={() => setSettings({ thumbsOpen: !railOpen })} aria-label="Page thumbnails" title="Page thumbnails"><Icon name="sidebar" /></button>
         <input
           class="title-input"
           value={title}
@@ -243,6 +268,7 @@ export function NoteView(p: { id: string; onBack: () => void }) {
         <button class="ib hide-narrow" onClick={() => ed.current?.zoomBy(1 / 1.25)} aria-label="Zoom out"><Icon name="zoomOut" /></button>
         <button class="ib hide-narrow" onClick={() => ed.current?.zoomBy(1.25)} aria-label="Zoom in"><Icon name="zoomIn" /></button>
         <button class="ib" onClick={() => ed.current?.fitWidth()} aria-label="Fit width"><Icon name="fit" /></button>
+        <button class="ib" onClick={(e) => setMenu({ anchor: e.currentTarget as HTMLElement, items: modeItems() })} aria-label="Page scrolling" title="Page scrolling"><Icon name={MODES.find((m) => m.id === mode)?.icon ?? 'scrollV'} /></button>
         {!ro && <button class="ib" onClick={() => addPage()} aria-label="Add page"><Icon name="plus" /></button>}
         {ro && <button class="ib" onClick={() => exportNotePdf(p.id)} aria-label="Save as PDF"><Icon name="pdf" /></button>}
         <button class="ib" onClick={(e) => setMenu({ anchor: e.currentTarget as HTMLElement, items: moreItems() })} aria-label="More"><Icon name="more" /></button>
@@ -271,6 +297,19 @@ export function NoteView(p: { id: string; onBack: () => void }) {
         </div>
       )}
 
+      <div class="note-body">
+      {railOpen && (
+        <ThumbRail
+          pages={pageList}
+          current={view.page}
+          pair={mode === 'double'}
+          onGo={(i) => {
+            ed.current?.scrollToPage(i);
+            if (window.innerWidth <= 560) setSettings({ thumbsOpen: false });
+          }}
+          onAdd={ro ? undefined : () => addPage(pageList.length - 1)}
+        />
+      )}
       <div class="canvas-wrap">
         <div class="canvas-host" ref={host} />
         {pageBadge}
@@ -287,6 +326,7 @@ export function NoteView(p: { id: string; onBack: () => void }) {
         {!sel && !ro && t.tool === 'lasso' && ed.current?.canPaste() && (
           <button class="paste-chip" onClick={() => ed.current?.paste()}><Icon name="paste" size={16} /> Paste</button>
         )}
+      </div>
       </div>
 
       {pop && <ToolPopover kind={pop.kind} anchor={pop.anchor} onClose={() => setPop(null)} onColor={useColor} onRecolor={(c) => ed.current?.recolorSelection(c)} onClearPage={() => setPages((ps) => ps.map((pg, i) => (i === view.page ? { ...pg, els: [] } : pg)))} />}
@@ -429,6 +469,53 @@ function PenPreview() {
     drawStroke(ctx, { id: 'preview', type: 'stroke', pen: t.pen, color: t.penColor, size: t.penSize, points: pts, pr: true }, false);
   }, [t.pen, t.penColor, t.penSize]);
   return <canvas ref={ref} class="pen-preview" style={{ width: '260px', height: '50px' }} />;
+}
+
+// ---------------- page thumbnails sidebar ----------------
+
+/** Thumbnails by page object. Pages are immutable, so an edited page is a new object and gets redrawn. */
+const thumbCache = new WeakMap<Page, string>();
+
+function ThumbRail(p: { pages: Page[]; current: number; pair: boolean; onGo: (i: number) => void; onAdd?: () => void }) {
+  const [, bump] = useState(0);
+  const rail = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let alive = true;
+    // Wait for a pause in writing, then draw the missing thumbnails one at a time.
+    const t = setTimeout(async () => {
+      for (const pg of p.pages) {
+        if (!alive) return;
+        if (thumbCache.has(pg)) continue;
+        try {
+          thumbCache.set(pg, await makeThumb(pg));
+        } catch { continue; }
+        if (alive) bump((x) => x + 1);
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    }, p.pages.some((pg) => thumbCache.has(pg)) ? 700 : 0);
+    return () => { alive = false; clearTimeout(t); };
+  }, [p.pages]);
+  // Keep the current page in view in the sidebar.
+  useEffect(() => {
+    rail.current?.querySelector<HTMLElement>(`[data-i="${p.current}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [p.current]);
+  const on = (i: number) => i === p.current || (p.pair && i === p.current + 1);
+  return (
+    <aside class="thumb-rail" ref={rail}>
+      {p.pages.map((pg, i) => {
+        const src = thumbCache.get(pg);
+        return (
+          <div data-i={i}>
+            <button class={'rail-thumb' + (on(i) ? ' on' : '')} onClick={() => p.onGo(i)} aria-label={`Page ${i + 1}`}>
+              {src ? <img src={src} alt="" style={{ aspectRatio: `${pg.w} / ${pg.h}` }} /> : <div class="thumb-blank" style={{ aspectRatio: `${pg.w} / ${pg.h}` }} />}
+            </button>
+            <span class="rail-num">{i + 1}</span>
+          </div>
+        );
+      })}
+      {p.onAdd && <button class="rail-add" onClick={p.onAdd} aria-label="Add page"><Icon name="plus" /></button>}
+    </aside>
+  );
 }
 
 // ---------------- page style / pages / audio ----------------
